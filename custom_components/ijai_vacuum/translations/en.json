@@ -1,0 +1,199 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Xiaomi account",
+        "description": "Log in to your Xiaomi account with a QR code. After that you choose the robot from the account. Status is read over your local network; commands and the map go through Xiaomi Cloud."
+      },
+      "reauth_confirm": {
+        "title": "Xiaomi login expired",
+        "description": "The Xiaomi Cloud session has expired. Commands and the map need a new login; status keeps working locally."
+      },
+      "device": {
+        "title": "Choose the robot",
+        "data": {
+          "did": "Robot"
+        }
+      }
+    },
+    "progress": {
+      "wait_qr": "Scan this code with the **Mi Home** app (Profile → scanner icon) and confirm the login:\n\n![QR code]({qr_url})\n\nNo phone at hand? [Log in on the Xiaomi website]({login_url}). Your Xiaomi password is never sent to Home Assistant."
+    },
+    "abort": {
+      "cannot_connect": "Could not reach Xiaomi Cloud.",
+      "qr_timeout": "The QR code was not confirmed in time. Start again.",
+      "no_devices": "No supported robot in this account. Supported: ijai.vacuum.v19. Found: {found}.",
+      "already_configured": "All robots of this account are already added.",
+      "wrong_account": "This account does not have the robot of this entry.",
+      "reauth_successful": "Logged in again.",
+      "unknown": "Unexpected error."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Local connection",
+        "description": "IP address of the robot in your network. Leave as is unless status reads fail; the robot may answer from a different address than Xiaomi Cloud reports.",
+        "data": {
+          "host": "IP address"
+        }
+      }
+    }
+  },
+  "entity": {
+    "vacuum": {
+      "robot": {
+        "state_attributes": {
+          "fan_speed": {
+            "state": {
+              "silent": "Silent",
+              "standard": "Standard",
+              "medium": "Medium",
+              "turbo": "Turbo"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "sleep": "Sleeping",
+          "idle": "Idle",
+          "paused": "Paused",
+          "returning": "Returning to dock",
+          "charging": "Charging",
+          "sweeping": "Vacuuming",
+          "sweeping_mopping": "Vacuuming and mopping",
+          "mopping": "Mopping",
+          "upgrading": "Updating firmware"
+        }
+      },
+      "cleaning_area": {
+        "name": "Cleaning area"
+      },
+      "cleaning_time": {
+        "name": "Cleaning time"
+      },
+      "cleaning_type": {
+        "name": "Cleaning type",
+        "state": {
+          "global": "Whole home",
+          "mop": "Mop",
+          "edge": "Edges",
+          "zone": "Zone",
+          "point": "Spot",
+          "remote": "Remote",
+          "mapping": "Mapping",
+          "room": "Rooms",
+          "floor": "Floor"
+        }
+      },
+      "water_tank": {
+        "name": "Installed container",
+        "state": {
+          "none": "None",
+          "dust_box": "Dust bin",
+          "water_tank": "Water tank",
+          "two_in_one": "2-in-1 container"
+        }
+      },
+      "fault": {
+        "name": "Status code"
+      },
+      "map_updated": {
+        "name": "Map updated"
+      },
+      "main_brush_life": {
+        "name": "Main brush life"
+      },
+      "main_brush_left": {
+        "name": "Main brush time left"
+      },
+      "side_brush_life": {
+        "name": "Side brush life"
+      },
+      "side_brush_left": {
+        "name": "Side brush time left"
+      },
+      "filter_life": {
+        "name": "Filter life"
+      },
+      "filter_left": {
+        "name": "Filter time left"
+      },
+      "mop_life": {
+        "name": "Mop pad life"
+      },
+      "mop_left": {
+        "name": "Mop pad time left"
+      }
+    },
+    "select": {
+      "mode": {
+        "name": "Cleaning mode",
+        "state": {
+          "sweep": "Vacuum",
+          "sweep_mop": "Vacuum and mop",
+          "mop": "Mop"
+        }
+      },
+      "suction": {
+        "name": "Suction power",
+        "state": {
+          "silent": "Silent",
+          "standard": "Standard",
+          "medium": "Medium",
+          "turbo": "Turbo"
+        }
+      },
+      "water": {
+        "name": "Water flow",
+        "state": {
+          "low": "Low",
+          "mid": "Medium",
+          "high": "High"
+        }
+      }
+    },
+    "switch": {
+      "repeat": {
+        "name": "Second pass"
+      }
+    },
+    "button": {
+      "clean_room": {
+        "name": "Clean {room}"
+      }
+    },
+    "image": {
+      "map": {
+        "name": "Map"
+      }
+    }
+  },
+  "exceptions": {
+    "command_failed": {
+      "message": "Command failed: {error}"
+    },
+    "unknown_room": {
+      "message": "Unknown room: {room}"
+    },
+    "no_rooms": {
+      "message": "No rooms given"
+    }
+  },
+  "services": {
+    "clean_rooms": {
+      "name": "Clean rooms",
+      "description": "Start cleaning the given rooms.",
+      "fields": {
+        "rooms": {
+          "name": "Rooms",
+          "description": "Room ids (10, 11, …) or room names as in the map."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "domain": "ijai_vacuum",
+  "name": "IJAI Vacuum (Xiaomi Robot Vacuum-Mop 2S)",
+  "codeowners": [
+    "@desafarik"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend"
+  ],
+  "documentation": "https://github.com/desafarik/ha-ijai-vacuum",
+  "integration_type": "device",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/desafarik/ha-ijai-vacuum/issues",
+  "requirements": [
+    "vacuum-map-parser-ijai==0.1.1",
+    "protobuf>=5.26.1"
+  ],
+  "version": "0.1.0"
+}
