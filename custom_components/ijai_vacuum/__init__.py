@@ -17,8 +17,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.httpx_client import create_async_httpx_client
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.ssl import get_default_context
 
 from . import websocket
 from .const import (
@@ -53,10 +53,10 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 def make_cloud(hass: HomeAssistant, session: CloudSession | None, region: str = "de") -> XiaomiCloud:
-    """Cloud client with its own cookie jar, created the Home Assistant way (no blocking SSL load)."""
-    client = create_async_httpx_client(hass, auto_cleanup=False, follow_redirects=True,
-                                       timeout=httpx.Timeout(15))
-    api = create_async_httpx_client(hass, auto_cleanup=False, timeout=httpx.Timeout(15))
+    """Cloud client with its own cookie jar; HA's preloaded SSL context avoids blocking the loop."""
+    ssl_ctx = get_default_context()
+    client = httpx.AsyncClient(verify=ssl_ctx, follow_redirects=True, timeout=httpx.Timeout(15))
+    api = httpx.AsyncClient(verify=ssl_ctx, timeout=httpx.Timeout(15))
     return XiaomiCloud(session, region, client=client, api_client=api)
 
 

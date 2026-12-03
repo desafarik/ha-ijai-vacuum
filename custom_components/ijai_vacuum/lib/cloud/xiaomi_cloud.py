@@ -226,7 +226,10 @@ class XiaomiCloud:
             "channel": "MI_APP_STORE",
         }
         headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
-        r = await self._api.post(url, headers=headers, params=fields)
+        try:
+            r = await self._api.post(url, headers=headers, params=fields)
+        except httpx.HTTPError as exc:
+            raise CloudError(f"{path}: {exc.__class__.__name__}: {exc}") from exc
         if r.status_code in (401, 403):
             raise CloudAuthError(f"HTTP {r.status_code}: session expired")
         if r.status_code != 200:
@@ -314,7 +317,10 @@ class XiaomiCloud:
         return url
 
     async def download(self, url: str) -> bytes:
-        r = await self._client.get(url)
+        try:
+            r = await self._client.get(url)
+        except httpx.HTTPError as exc:
+            raise CloudError(f"map download: {exc.__class__.__name__}: {exc}") from exc
         if r.status_code != 200:
             raise CloudError(f"map download HTTP {r.status_code}")
         return r.content

@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "ijai_vacuum"
-VERSION: Final = "0.1.0"
+VERSION: Final = "0.1.1"
 
 CONF_SESSION: Final = "session"      # Xiaomi Cloud session (user_id, ssecurity, service_token, region)
 CONF_DID: Final = "did"

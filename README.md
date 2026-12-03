@@ -5,7 +5,7 @@ see where the robot is, tap rooms on the map and start cleaning right from your 
 
 [Русская версия ниже](#по-русски)
 
-> **Status: beta (0.1.0).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
+> **Status: beta (0.1.1).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
 
 ## Features
 

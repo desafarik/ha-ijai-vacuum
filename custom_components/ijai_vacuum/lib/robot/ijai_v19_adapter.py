@@ -45,7 +45,10 @@ class IjaiV19Adapter(RobotAdapter):
         self.model = model
         self.did = did or (device.did if device else None)
         self.cloud = cloud
-        self.local = MiotClient(MiioProtocol(host, token_hex, timeout=4, retries=2)) if host and token_hex else None
+        did_int = int(did or (device.did if device else 0) or 0) or None
+        self.local = (MiotClient(MiioProtocol(host, token_hex, timeout=3, retries=2, did=did_int))
+                      if host and token_hex else None)
+        self._local_down_until = 0.0  # after a local failure, use the cloud for a while
         self.device: CloudDevice | None = device
         self.key: MapKeyInputs | None = None
         self._info: dict[str, Any] = {}
@@ -139,12 +142,13 @@ class IjaiV19Adapter(RobotAdapter):
     # ------------------------------------------------------------------ state
     async def _read_props(self, props: list[spec.Prop]) -> tuple[dict[str, Any], bool]:
         """Returns (values, via_local)."""
-        if self.local:
+        if self.local and time.monotonic() >= self._local_down_until:
             try:
                 res = await self.local.get_properties(props)
                 return {k: r.value for k, r in res.items() if r.ok}, True
             except MiioError as exc:
                 _LOGGER.debug("local read failed: %s", exc)
+                self._local_down_until = time.monotonic() + 300
         dev = await self._ensure_cloud_device()
         if not dev or not self.cloud:
             raise MiioError("robot unreachable locally and cloud is not available")
@@ -163,7 +167,7 @@ class IjaiV19Adapter(RobotAdapter):
                         name=self.device.name if self.device else None)
         try:
             v, via_local = await self._read_props(STATE_PROPS)
-        except (MiioError, CloudError) as exc:
+        except (MiioError, CloudError, OSError) as exc:
             if isinstance(exc, CloudAuthError):
                 self._cloud_auth_required = True
             st.error = "robot unreachable"
@@ -202,7 +206,7 @@ class IjaiV19Adapter(RobotAdapter):
                     Consumable("mop", c.get("mop_life"), c.get("mop_hours")),
                 ]
                 self._consumables_at = time.time()
-            except (MiioError, CloudError):
+            except (MiioError, CloudError, OSError):
                 pass
         st.consumables = self._consumables
         return st

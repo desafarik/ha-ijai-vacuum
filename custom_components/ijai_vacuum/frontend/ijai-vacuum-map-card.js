@@ -10,7 +10,7 @@
  * tap rooms to select them, then start cleaning right from the card.
  */
 
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 
 const ROOM_MIN = 10, ROOM_MAX = 59, SEL_MIN = 60, SEL_MAX = 109
 const PIXEL_SCAN = 1, PIXEL_NEW = 2, PIXEL_WALL = 255
@@ -63,16 +63,33 @@ async function decodeGrid(map) {
   if (c1 < 0) { c0 = 0; c1 = width - 1; r0 = 0; r1 = height - 1 }
   const b = map.bounds
   const sx = width / (b.max_x - b.min_x), sy = height / (b.max_y - b.min_y)
+  const roomAtCell = (col, row) => {
+    if (col < 0 || row < 0 || col >= width || row >= height) return null
+    const v = data[row * width + col]
+    if (v >= ROOM_MIN && v <= ROOM_MAX) return v
+    if (v >= SEL_MIN && v <= SEL_MAX) return v - SEL_MIN + ROOM_MIN
+    return null
+  }
   return {
     data, width, height, c0, c1, r0, r1, cpm: sx,
     toScreen: (x, y) => [(x - b.min_x) * sx, height - (y - b.min_y) * sy],
-    roomAt: (x, y) => {
-      const col = Math.floor(x), row = Math.floor(height - y)
-      if (col < 0 || row < 0 || col >= width || row >= height) return null
-      const v = data[row * width + col]
-      if (v >= ROOM_MIN && v <= ROOM_MAX) return v
-      if (v >= SEL_MIN && v <= SEL_MAX) return v - SEL_MIN + ROOM_MIN
-      return null
+    roomAt: (x, y) => roomAtCell(Math.floor(x), Math.floor(height - y)),
+    // furniture and obstacles are wall pixels inside rooms: a tap on them picks the nearest room
+    roomNear: (x, y, radius) => {
+      const c0 = Math.floor(x), r0 = Math.floor(height - y)
+      const direct = roomAtCell(c0, r0)
+      if (direct != null) return direct
+      const R = Math.max(1, Math.round(radius))
+      let best = null, bestD = Infinity
+      for (let dr = -R; dr <= R; dr++) {
+        for (let dc = -R; dc <= R; dc++) {
+          const d = dc * dc + dr * dr
+          if (d > R * R || d >= bestD) continue
+          const room = roomAtCell(c0 + dc, r0 + dr)
+          if (room != null) { best = room; bestD = d }
+        }
+      }
+      return best
     },
   }
 }
@@ -342,7 +359,8 @@ class IjaiVacuumMapCard extends HTMLElement {
     if (!this._pointers.has(e.pointerId)) {
       if (this._grid && this._vb) {
         const p = this._toSvg(e.clientX, e.clientY)
-        this._svg.classList.toggle('pointer', this._canSelect() && this._grid.roomAt(p.x, p.y) != null)
+        const k = this._vb.w / Math.max(1, this._svg.clientWidth || 400)
+        this._svg.classList.toggle('pointer', this._canSelect() && this._grid.roomNear(p.x, p.y, 14 * k) != null)
       }
       return
     }
@@ -373,7 +391,8 @@ class IjaiVacuumMapCard extends HTMLElement {
     this._pointers.delete(e.pointerId)
     if (tap && e.type === 'pointerup' && this._grid && this._vb && this._canSelect()) {
       const p = this._toSvg(e.clientX, e.clientY)
-      const room = this._grid.roomAt(p.x, p.y)
+      const k = this._vb.w / Math.max(1, this._svg.clientWidth || 400) // cells per screen px
+      const room = this._grid.roomNear(p.x, p.y, 14 * k) // ~14 px finger tolerance
       if (room != null) {
         if (this._selected.has(room)) this._selected.delete(room)
         else this._selected.add(room)

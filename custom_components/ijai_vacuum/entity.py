@@ -12,19 +12,16 @@ from .lib.robot.adapter import RobotState
 
 def device_info(entry: IjaiConfigEntry) -> DeviceInfo:
     d = entry.data
-    info = DeviceInfo(
+    fw = entry.runtime_data.adapter._info.get("fw_ver") if hasattr(entry, "runtime_data") else None  # noqa: SLF001
+    return DeviceInfo(
         identifiers={(DOMAIN, d[CONF_DID])},
+        connections={(CONNECTION_NETWORK_MAC, d[CONF_MAC].lower())} if d.get(CONF_MAC) else set(),
         name=entry.title,
         manufacturer="Xiaomi",
         model=SUPPORTED_MODELS.get(d[CONF_MODEL], d[CONF_MODEL]),
         model_id=d[CONF_MODEL],
+        sw_version=fw,
     )
-    fw = entry.runtime_data.adapter._info.get("fw_ver") if hasattr(entry, "runtime_data") else None  # noqa: SLF001
-    if fw:
-        info["sw_version"] = fw
-    if d.get(CONF_MAC):
-        info["connections"] = {(CONNECTION_NETWORK_MAC, d[CONF_MAC].lower())}
-    return info
 
 
 class IjaiEntity(CoordinatorEntity[StateCoordinator]):

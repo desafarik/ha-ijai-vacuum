@@ -71,9 +71,40 @@ class _Endpoint(asyncio.DatagramProtocol):
         _LOGGER.debug("UDP error: %s", exc)
 
 
+class _Collector(asyncio.DatagramProtocol):
+    def __init__(self) -> None:
+        self.replies: list[tuple[bytes, str]] = []
+
+    def datagram_received(self, data: bytes, addr: Any) -> None:
+        self.replies.append((data, addr[0]))
+
+
+async def discover(did: int | None = None, timeout: float = 3.0, port: int = 54321) -> dict[int, str]:
+    """Broadcast a miIO hello; returns {did: ip} of devices that answered (optionally only `did`)."""
+    loop = asyncio.get_running_loop()
+    transport, proto = await loop.create_datagram_endpoint(
+        _Collector, local_addr=("0.0.0.0", 0), allow_broadcast=True)
+    try:
+        for _ in range(2):
+            transport.sendto(HELLO, ("255.255.255.255", port))
+            await asyncio.sleep(timeout / 2)
+    finally:
+        transport.close()
+    found: dict[int, str] = {}
+    for data, ip in proto.replies:
+        if len(data) >= HEADER.size:
+            magic, _len, _unk, rdid, _stamp, _ = HEADER.unpack_from(data)
+            if magic == MAGIC and (did is None or rdid == did):
+                found[rdid] = ip
+    return found
+
+
 class MiioProtocol:
-    def __init__(self, host: str, token_hex: str, port: int = 54321, timeout: float = 5.0, retries: int = 3) -> None:
+    def __init__(self, host: str, token_hex: str, port: int = 54321, timeout: float = 5.0, retries: int = 3,
+                 did: int | None = None) -> None:
+        """`did`: if given and `host` stops answering, the device is looked up by broadcast."""
         self.host = host
+        self.did_hint = did
         self.port = port
         self.timeout = timeout
         self.retries = retries
@@ -144,7 +175,20 @@ class MiioProtocol:
 
     async def hello(self) -> HelloInfo:
         t0 = time.monotonic()
-        data = await self._exchange(HELLO)
+        try:
+            data = await self._exchange(HELLO)
+        except MiioTimeout:
+            # The cloud may report a stale IP, and ijai robots answer from a second address.
+            if not self.did_hint:
+                raise
+            found = await discover(self.did_hint, timeout=2.0, port=self.port)
+            ip = found.get(self.did_hint)
+            if not ip or ip == self.host:
+                raise
+            _LOGGER.info("robot found at %s (was %s)", ip, self.host)
+            self.host = ip
+            t0 = time.monotonic()
+            data = await self._exchange(HELLO)
         rtt = (time.monotonic() - t0) * 1000
         magic, _length, _unk, did, stamp, _ = HEADER.unpack_from(data)
         if magic != MAGIC:
