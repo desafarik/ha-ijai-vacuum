@@ -10,7 +10,7 @@
  * tap rooms to select them, then start cleaning right from the card.
  */
 
-const VERSION = '0.1.1'
+const VERSION = '0.1.2'
 
 const ROOM_MIN = 10, ROOM_MAX = 59, SEL_MIN = 60, SEL_MAX = 109
 const PIXEL_SCAN = 1, PIXEL_NEW = 2, PIXEL_WALL = 255
@@ -187,6 +187,8 @@ class IjaiVacuumMapCard extends HTMLElement {
     this._error = null
     this._built = false
   }
+
+  static getConfigElement() { return document.createElement('ijai-vacuum-map-card-editor') }
 
   static getStubConfig(hass) {
     const id = Object.keys(hass.states).find((e) => e.startsWith('vacuum.') && Array.isArray(hass.states[e].attributes.rooms))
@@ -505,8 +507,8 @@ class IjaiVacuumMapCard extends HTMLElement {
     const a = so.attributes
     const state = so.state
     const statusText = t.status[state] || state
-    const showTitle = this._config.title !== false
-    const title = typeof this._config.title === 'string' ? this._config.title : a.friendly_name
+    const showTitle = this._config.title !== false && this._config.show_header !== false
+    const title = typeof this._config.title === 'string' && this._config.title ? this._config.title : a.friendly_name
     const bat = a.battery
     head.innerHTML = showTitle ? `
       <div class="grow">
@@ -601,14 +603,68 @@ function batteryIcon(v, charging) {
     ${charging ? '<path d="M13.5 2.5 9.5 7.5h3.2l-1.2 4 4-5h-3.2z" fill="var(--card-background-color)"/>' : ''}</svg>`
 }
 
+// ---- visual editor: pick the robot from a list, no YAML needed -------------------
+const EDITOR_LABELS = {
+  en: { entity: 'Robot vacuum', title: 'Title (optional)', show_header: 'Show header', height: 'Map height' },
+  ru: { entity: 'Робот-пылесос', title: 'Заголовок (необязательно)', show_header: 'Показывать заголовок', height: 'Высота карты' },
+}
+
+class IjaiVacuumMapCardEditor extends HTMLElement {
+  setConfig(config) { this._config = { ...config }; this._render() }
+  set hass(hass) { this._hass = hass; this._render() }
+
+  _render() {
+    if (!this._hass || !this._config) return
+    if (!this._form) {
+      this._form = document.createElement('ha-form')
+      this._form.computeLabel = (s) => (EDITOR_LABELS[(this._hass.language || 'en').startsWith('ru') ? 'ru' : 'en'][s.name] || s.name)
+      this._form.addEventListener('value-changed', (ev) => {
+        const v = { ...ev.detail.value }
+        if (!v.title) delete v.title
+        if (v.show_header !== false) delete v.show_header
+        this._config = { type: this._config.type, ...v }
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }))
+      })
+      this.appendChild(this._form)
+    }
+    this._form.hass = this._hass
+    this._form.schema = [
+      { name: 'entity', required: true, selector: { entity: { filter: { domain: 'vacuum', integration: 'ijai_vacuum' } } } },
+      { name: 'title', selector: { text: {} } },
+      { name: 'show_header', selector: { boolean: {} } },
+      { name: 'height', selector: { number: { min: 240, max: 1000, step: 20, mode: 'slider', unit_of_measurement: 'px' } } },
+    ]
+    this._form.data = { show_header: this._config.title !== false && this._config.show_header !== false, height: 420, ...this._config,
+      title: typeof this._config.title === 'string' ? this._config.title : '' }
+  }
+}
+
+function uiLanguage() {
+  try {
+    const sel = JSON.parse(localStorage.getItem('selectedLanguage') || 'null')
+    return sel || document.querySelector('home-assistant')?.hass?.language || navigator.language || 'en'
+  } catch (_) { return navigator.language || 'en' }
+}
+
 if (!customElements.get('ijai-vacuum-map-card')) {
   customElements.define('ijai-vacuum-map-card', IjaiVacuumMapCard)
+  customElements.define('ijai-vacuum-map-card-editor', IjaiVacuumMapCardEditor)
+  const ru = String(uiLanguage()).startsWith('ru')
   window.customCards = window.customCards || []
   window.customCards.push({
     type: 'ijai-vacuum-map-card',
-    name: 'IJAI Vacuum map',
-    description: 'Live robot map: tap rooms and start cleaning',
-    preview: false,
+    name: ru ? 'Карта робота-пылесоса (IJAI)' : 'Robot vacuum map (IJAI)',
+    description: ru
+      ? 'Живая карта: где сейчас робот, выбор комнат нажатием и запуск уборки'
+      : 'Live map: where the robot is, tap rooms and start cleaning',
+    preview: true,
+    // Home Assistant 2026+: offered in "Add to dashboard → Entities → Suggestions" for our robot
+    getEntitySuggestion: (hass, entityId) => {
+      const st = hass.states[entityId]
+      if (!entityId.startsWith('vacuum.') || !st || !Array.isArray(st.attributes.rooms)) return null
+      return { label: ru ? 'Карта с выбором комнат' : 'Map with room selection',
+        config: { type: 'custom:ijai-vacuum-map-card', entity: entityId } }
+    },
     documentationURL: 'https://github.com/desafarik/ha-ijai-vacuum',
   })
   console.info(`%c IJAI-VACUUM-MAP-CARD %c ${VERSION} `, 'background:#10967f;color:#fff;border-radius:3px 0 0 3px', 'background:#444;color:#fff;border-radius:0 3px 3px 0')

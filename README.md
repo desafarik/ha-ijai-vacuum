@@ -5,7 +5,7 @@ see where the robot is, tap rooms on the map and start cleaning right from your 
 
 [Русская версия ниже](#по-русски)
 
-> **Status: beta (0.1.1).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
+> **Status: beta (0.1.2).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
 
 ## Features
 
@@ -20,14 +20,19 @@ see where the robot is, tap rooms on the map and start cleaning right from your 
 
 ### Map card
 
+No YAML needed: **Edit dashboard → Add card**, pick your robot under *Entities* — the map is offered
+under *Suggestions → Community* — or find **Robot vacuum map (IJAI)** under *Cards*. The robot, title,
+header and map height are set in the visual editor.
+
+The card is served by the integration itself — no separate resource to install. YAML, if you prefer:
+
 ```yaml
 type: custom:ijai-vacuum-map-card
 entity: vacuum.robot_vacuum   # your vacuum entity
 height: 420                    # optional, px
-title: Robot                   # optional, false hides the header
+title: Robot                   # optional
+show_header: true              # optional
 ```
-
-The card is served by the integration itself — no separate resource to install.
 Zoom with the wheel or a pinch, drag to pan, double-click to fit. Tap rooms to select them, then
 press **Clean N rooms**. While cleaning the card shows Pause / Resume and Dock, the robot's
 position and heading, its path and the area already cleaned.
@@ -105,12 +110,11 @@ QR-код приложением Mi Home → выбрать робота.
 
 **Что появится:** пылесос (старт, пауза, на базу, мощность), датчики (заряд, статус, площадь и время уборки,
 расходники), настройки (режим, мощность, вода, повторный проход), кнопки «Убрать: ⟨комната⟩», сервис
-`ijai_vacuum.clean_rooms`, картинка карты и интерактивная карточка:
+`ijai_vacuum.clean_rooms`, картинка карты и интерактивная карточка.
 
-```yaml
-type: custom:ijai-vacuum-map-card
-entity: vacuum.robot_vacuum
-```
+**Карточка карты без кода:** «Изменить панель» → «Добавить карточку» → на вкладке «Объекты» выберите
+робота — карта будет в «Предложениях» (раздел «Сообщество»); или найдите «Карта робота-пылесоса (IJAI)»
+на вкладке «Карточки». Робот, заголовок и высота карты настраиваются в визуальном редакторе.
 
 **Связь:** статус — по локальной сети; команды и карта — через Xiaomi Cloud (локальные команды прошивка
 4.3.x принимает, но не выполняет). Пароль Xiaomi не запрашивается и не хранится.
