@@ -10,7 +10,7 @@
  * tap rooms to select them, then start cleaning right from the card.
  */
 
-const VERSION = '0.1.2'
+const VERSION = '0.1.3'
 
 const ROOM_MIN = 10, ROOM_MAX = 59, SEL_MIN = 60, SEL_MAX = 109
 const PIXEL_SCAN = 1, PIXEL_NEW = 2, PIXEL_WALL = 255
@@ -258,7 +258,8 @@ class IjaiVacuumMapCard extends HTMLElement {
     // drop selected rooms that no longer exist
     const ids = new Set(map.rooms.filter((r) => r.cells > 0).map((r) => r.id))
     for (const id of [...this._selected]) if (!ids.has(id)) this._selected.delete(id)
-    if (!sameMap || !this._vb) this._fit()
+    // keep the user's zoom when the map is refreshed; refit only for a new map that was never zoomed
+    if (!this._vb || (!sameMap && !this._userMoved)) this._fit()
     this._redrawRaster()
     this._drawOverlays()
     this._renderChrome()
@@ -294,7 +295,9 @@ class IjaiVacuumMapCard extends HTMLElement {
     svg.addEventListener('pointermove', (e) => this._move(e))
     svg.addEventListener('pointerup', (e) => this._up(e))
     svg.addEventListener('pointercancel', (e) => this._up(e))
-    svg.addEventListener('dblclick', () => this._fit())
+    // mouse only: on phones the browser fires dblclick after quick taps and pinches, which reset the zoom
+    svg.addEventListener('pointerdown', (e) => { this._lastPointerType = e.pointerType }, true)
+    svg.addEventListener('dblclick', () => { if (this._lastPointerType === 'mouse') this._fit() })
     svg.addEventListener('wheel', (e) => { e.preventDefault(); this._zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015)) }, { passive: false })
     root.querySelector('.zoom').addEventListener('click', (e) => {
       const z = e.target.closest('button')?.dataset.z
@@ -347,13 +350,24 @@ class IjaiVacuumMapCard extends HTMLElement {
   }
 
   _down(e) {
-    this._svg.setPointerCapture(e.pointerId)
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    try { this._svg.setPointerCapture(e.pointerId) } catch (_) { /* pointer already gone */ }
     this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const pts = [...this._pointers.values()]
+    // a second finger turns the gesture into a pinch: it can no longer be a tap
+    this._startGesture(this._pointers.size > 1 || !!this._gesture?.multi)
+  }
+
+  // (Re)start the gesture from the current view and the fingers now on screen. Called whenever a
+  // finger is added or lifted, so the view never jumps to a stale midpoint or a stale distance.
+  _startGesture(multi) {
+    const pts = [...this._pointers.values()].slice(0, 2)
+    if (!pts.length) { this._gesture = null; return }
     this._gesture = {
-      moved: pts.length > 1, startVb: this._vb,
+      multi,
+      moved: multi,
+      startVb: this._vb,
       startDist: pts.length > 1 ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) : 0,
-      startMid: pts.length > 1 ? { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 } : pts[0],
+      startMid: pts.length > 1 ? { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 } : { ...pts[0] },
     }
   }
 
@@ -367,10 +381,10 @@ class IjaiVacuumMapCard extends HTMLElement {
       return
     }
     this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const g = this._gesture, sv = g.startVb
-    if (!sv || !g.startMid) return
+    const g = this._gesture, sv = g?.startVb
+    if (!sv || !g.startMid || !this._grid) return
     const r = this._svg.getBoundingClientRect()
-    const pts = [...this._pointers.values()]
+    const pts = [...this._pointers.values()].slice(0, 2)
     if (pts.length === 1) {
       const dx = pts[0].x - g.startMid.x, dy = pts[0].y - g.startMid.y
       if (Math.hypot(dx, dy) > 5) g.moved = true
@@ -380,18 +394,28 @@ class IjaiVacuumMapCard extends HTMLElement {
     } else if (g.startDist > 0) {
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
       const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
-      const k = g.startDist / dist
+      const nw = Math.min(Math.max(sv.w * (g.startDist / Math.max(dist, 1)), 20), this._grid.width * 1.5)
+      const k = nw / sv.w
       const p = { x: sv.x + ((g.startMid.x - r.left) / r.width) * sv.w, y: sv.y + ((g.startMid.y - r.top) / r.height) * sv.h }
-      const nw = sv.w * k, nh = sv.h * k
+      const nh = sv.h * k
       this._userMoved = true
       this._setVb({ x: p.x - ((mid.x - r.left) / r.width) * nw, y: p.y - ((mid.y - r.top) / r.height) * nh, w: nw, h: nh })
     }
   }
 
   _up(e) {
-    const tap = this._pointers.size === 1 && !this._gesture.moved
+    if (!this._pointers.has(e.pointerId)) return
+    const g = this._gesture
+    const tap = this._pointers.size === 1 && g && !g.moved && !g.multi
     this._pointers.delete(e.pointerId)
-    if (tap && e.type === 'pointerup' && this._grid && this._vb && this._canSelect()) {
+    if (this._pointers.size) {
+      // one finger of a pinch lifted: continue panning from where the view is now
+      this._startGesture(true)
+      return
+    }
+    this._gesture = null
+    if (!tap || e.type !== 'pointerup') return
+    if (this._grid && this._vb && this._canSelect()) {
       const p = this._toSvg(e.clientX, e.clientY)
       const k = this._vb.w / Math.max(1, this._svg.clientWidth || 400) // cells per screen px
       const room = this._grid.roomNear(p.x, p.y, 14 * k) // ~14 px finger tolerance
@@ -403,7 +427,6 @@ class IjaiVacuumMapCard extends HTMLElement {
         this._renderChrome()
       }
     }
-    if (!this._pointers.size) this._gesture.startVb = null
   }
 
   // ---- drawing --------------------------------------------------------------
