@@ -128,6 +128,18 @@
       },
       "mop_left": {
         "name": "Mop pad time left"
+      },
+      "last_cleaning": {
+        "name": "Last cleaning"
+      },
+      "cleanings_30d": {
+        "name": "Cleanings in 30 days"
+      },
+      "last_cleaning_area": {
+        "name": "Last cleaning area"
+      },
+      "last_cleaning_time": {
+        "name": "Last cleaning duration"
       }
     },
     "select": {
@@ -160,16 +172,50 @@
     "switch": {
       "repeat": {
         "name": "Second pass"
+      },
+      "carpet_booster": {
+        "name": "Carpet boost"
+      },
+      "dnd": {
+        "name": "Do not disturb"
+      },
+      "room_settings": {
+        "name": "Room settings"
       }
     },
     "button": {
       "clean_room": {
         "name": "Clean {room}"
+      },
+      "reset_main_brush": {
+        "name": "Reset main brush"
+      },
+      "reset_side_brush": {
+        "name": "Reset side brush"
+      },
+      "reset_filter": {
+        "name": "Reset filter"
+      },
+      "reset_mop": {
+        "name": "Reset mop pad"
       }
     },
     "image": {
       "map": {
         "name": "Map"
+      }
+    },
+    "number": {
+      "volume": {
+        "name": "Voice volume"
+      }
+    },
+    "time": {
+      "dnd_start": {
+        "name": "Do not disturb from"
+      },
+      "dnd_end": {
+        "name": "Do not disturb until"
       }
     }
   },
@@ -192,6 +238,68 @@
         "rooms": {
           "name": "Rooms",
           "description": "Room ids (10, 11, …) or room names as in the map."
+        }
+      }
+    },
+    "clean_zone": {
+      "name": "Clean zone",
+      "description": "Clean a rectangle of the map. Corners are in map metres, the same coordinates the map card uses.",
+      "fields": {
+        "x1": {
+          "name": "X1",
+          "description": "First corner X, metres."
+        },
+        "y1": {
+          "name": "Y1",
+          "description": "First corner Y, metres."
+        },
+        "x2": {
+          "name": "X2",
+          "description": "Opposite corner X, metres."
+        },
+        "y2": {
+          "name": "Y2",
+          "description": "Opposite corner Y, metres."
+        }
+      }
+    },
+    "goto": {
+      "name": "Go to point",
+      "description": "Drive to a point of the map and clean around it.",
+      "fields": {
+        "x": {
+          "name": "X",
+          "description": "Map X, metres."
+        },
+        "y": {
+          "name": "Y",
+          "description": "Map Y, metres."
+        }
+      }
+    },
+    "set_room_settings": {
+      "name": "Set room settings",
+      "description": "Own cleaning mode, suction, water flow and second pass for rooms. Turns room settings on.",
+      "fields": {
+        "rooms": {
+          "name": "Rooms",
+          "description": "Room ids or names."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "sweep, sweep_mop or mop."
+        },
+        "suction": {
+          "name": "Suction",
+          "description": "silent, standard, medium or turbo."
+        },
+        "water": {
+          "name": "Water",
+          "description": "low, mid or high."
+        },
+        "repeat": {
+          "name": "Second pass",
+          "description": "Clean the room twice."
         }
       }
     }

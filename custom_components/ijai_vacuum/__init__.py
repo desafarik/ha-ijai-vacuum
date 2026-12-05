@@ -34,7 +34,7 @@ from .const import (
     DOMAIN,
     VERSION,
 )
-from .coordinator import IjaiConfigEntry, IjaiData, MapCoordinator, StateCoordinator
+from .coordinator import HistoryCoordinator, IjaiConfigEntry, IjaiData, MapCoordinator, StateCoordinator
 from .lib.cloud.xiaomi_cloud import CloudDevice, CloudSession, XiaomiCloud
 from .lib.robot.ijai_v19_adapter import IjaiV19Adapter
 
@@ -46,6 +46,8 @@ PLATFORMS = [
     Platform.SELECT,
     Platform.SWITCH,
     Platform.BUTTON,
+    Platform.NUMBER,
+    Platform.TIME,
     Platform.IMAGE,
 ]
 
@@ -86,6 +88,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IjaiConfigEntry) -> bool
 
     state = StateCoordinator(hass, entry, adapter)
     map_coordinator = MapCoordinator(hass, entry, adapter, state)
+    history = HistoryCoordinator(hass, entry, adapter, state)
     try:
         await state.async_config_entry_first_refresh()
     except ConfigEntryNotReady:
@@ -93,8 +96,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: IjaiConfigEntry) -> bool
         raise
     # the map is optional for setup: entities show it as soon as it arrives
     await map_coordinator.async_refresh()
+    await history.async_refresh()
 
-    entry.runtime_data = IjaiData(adapter=adapter, cloud=cloud, state=state, map=map_coordinator)
+    entry.runtime_data = IjaiData(adapter=adapter, cloud=cloud, state=state, map=map_coordinator,
+                                  history_coordinator=history)
     entry.async_on_unload(entry.add_update_listener(_reload_on_options))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

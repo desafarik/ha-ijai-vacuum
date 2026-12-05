@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     ACTIVE_STATUSES,
     DOMAIN,
+    HISTORY_INTERVAL,
     MAP_INTERVAL_ACTIVE,
     MAP_INTERVAL_IDLE,
     STATE_INTERVAL_ACTIVE,
@@ -35,6 +36,11 @@ class IjaiData:
     cloud: XiaomiCloud
     state: StateCoordinator
     map: MapCoordinator
+    history_coordinator: HistoryCoordinator
+
+    @property
+    def history(self) -> list[int]:
+        return self.history_coordinator.data or []
 
 
 type IjaiConfigEntry = ConfigEntry[IjaiData]
@@ -118,3 +124,34 @@ class MapCoordinator(DataUpdateCoordinator[MapModel | None]):
             raise UpdateFailed("map is not available (cloud login required or map not uploaded yet)")
         self.version = version
         return m if m is not None else self.data
+
+
+class HistoryCoordinator(DataUpdateCoordinator[list[int]]):
+    """End times of past cleanings (Xiaomi Cloud keeps only the time, newest first).
+
+    Refreshed every 30 min and right after a cleaning finishes.
+    """
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, adapter: IjaiV19Adapter,
+                 state: StateCoordinator) -> None:
+        super().__init__(hass, _LOGGER, config_entry=entry, name=f"{DOMAIN} history",
+                         update_interval=HISTORY_INTERVAL)
+        self.adapter = adapter
+        self._state = state
+        self._was_active = False
+        state.async_add_listener(self._on_state)
+
+    @callback
+    def _on_state(self) -> None:
+        active = is_active(self._state.data)
+        if self._was_active and not active:
+            # the robot reports the event when it is back on the dock; give the cloud a moment
+            self.hass.async_create_background_task(self._refresh_later(), f"{DOMAIN} history refresh")
+        self._was_active = active
+
+    async def _refresh_later(self) -> None:
+        await asyncio.sleep(60)
+        await self.async_request_refresh()
+
+    async def _async_update_data(self) -> list[int]:
+        return await self.adapter.last_cleanings()

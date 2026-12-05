@@ -10,14 +10,15 @@ from typing import Any
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    RestoreSensor,
     SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfArea, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .coordinator import IjaiConfigEntry
+from .coordinator import IjaiConfigEntry, is_active
 from .entity import IjaiEntity
 from .lib.robot.adapter import RobotState
 from .lib.robot.ijai_v19_spec import DOOR_NAMES, STATUS_NAMES, SWEEP_TYPE_NAMES
@@ -74,7 +75,10 @@ SENSORS: tuple[IjaiSensorDescription, ...] = (
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: IjaiConfigEntry, add: AddEntitiesCallback) -> None:
-    add([IjaiSensor(entry, d) for d in SENSORS] + [MapUpdatedSensor(entry)])
+    add([IjaiSensor(entry, d) for d in SENSORS] + [
+        MapUpdatedSensor(entry), LastCleaningSensor(entry), CleaningsCountSensor(entry),
+        LastCleaningValueSensor(entry, "area"), LastCleaningValueSensor(entry, "time"),
+    ])
 
 
 class IjaiSensor(IjaiEntity, SensorEntity):
@@ -107,3 +111,87 @@ class MapUpdatedSensor(IjaiEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         m = self.data.map.data
         return datetime.fromtimestamp(m.upload_time, timezone.utc) if m and m.upload_time else None
+
+
+class _HistoryEntity(IjaiEntity, SensorEntity):
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self.data.history_coordinator.async_add_listener(self.async_write_ha_state))
+
+
+class LastCleaningSensor(_HistoryEntity):
+    """When the last cleaning ended (from Xiaomi Cloud)."""
+
+    _attr_translation_key = "last_cleaning"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:calendar-check"
+
+    def __init__(self, entry: IjaiConfigEntry) -> None:
+        super().__init__(entry, "last_cleaning")
+
+    @property
+    def native_value(self) -> datetime | None:
+        h = self.data.history
+        return datetime.fromtimestamp(h[0], timezone.utc) if h else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"recent": [datetime.fromtimestamp(t, timezone.utc).isoformat() for t in self.data.history[:20]]}
+
+
+class CleaningsCountSensor(_HistoryEntity):
+    """Number of cleanings in the last 30 days."""
+
+    _attr_translation_key = "cleanings_30d"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_icon = "mdi:counter"
+
+    def __init__(self, entry: IjaiConfigEntry) -> None:
+        super().__init__(entry, "cleanings_30d")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.data.history)
+
+
+class LastCleaningValueSensor(IjaiEntity, RestoreSensor):
+    """Area / duration of the last finished cleaning.
+
+    Xiaomi Cloud does not keep them, so the integration remembers the robot's counters at the moment
+    a cleaning ends (status goes from working to docked) and restores them after a restart.
+    """
+
+    def __init__(self, entry: IjaiConfigEntry, which: str) -> None:
+        super().__init__(entry, f"last_cleaning_{which}")
+        self.which = which
+        self._attr_translation_key = f"last_cleaning_{which}"
+        if which == "area":
+            self._attr_device_class = SensorDeviceClass.AREA
+            self._attr_native_unit_of_measurement = UnitOfArea.SQUARE_METERS
+        else:
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.MINUTES
+        self._attr_native_value = None
+        self._was_active = False
+        self._seen: int | None = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None:
+            self._attr_native_value = last.native_value
+        self._was_active = is_active(self.st)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        st = self.st
+        active = is_active(st)
+        val = (st.cleaning_area_m2 if self.which == "area" else st.cleaning_time_min) if st else None
+        if active and val is not None:
+            self._seen = val  # counters reset when a new cleaning starts; keep the last value seen
+        if self._was_active and not active:
+            final = val if val is not None and val >= (self._seen or 0) else self._seen
+            if final is not None:
+                self._attr_native_value = final
+        self._was_active = active
+        super()._handle_coordinator_update()

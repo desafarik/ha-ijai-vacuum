@@ -128,6 +128,18 @@
       },
       "mop_left": {
         "name": "Салфетка: осталось"
+      },
+      "last_cleaning": {
+        "name": "Последняя уборка"
+      },
+      "cleanings_30d": {
+        "name": "Уборок за 30 дней"
+      },
+      "last_cleaning_area": {
+        "name": "Площадь последней уборки"
+      },
+      "last_cleaning_time": {
+        "name": "Длительность последней уборки"
       }
     },
     "select": {
@@ -160,16 +172,50 @@
     "switch": {
       "repeat": {
         "name": "Повторный проход"
+      },
+      "carpet_booster": {
+        "name": "Усиление на коврах"
+      },
+      "dnd": {
+        "name": "Не беспокоить"
+      },
+      "room_settings": {
+        "name": "Настройки по комнатам"
       }
     },
     "button": {
       "clean_room": {
         "name": "Убрать: {room}"
+      },
+      "reset_main_brush": {
+        "name": "Сбросить основную щётку"
+      },
+      "reset_side_brush": {
+        "name": "Сбросить боковую щётку"
+      },
+      "reset_filter": {
+        "name": "Сбросить фильтр"
+      },
+      "reset_mop": {
+        "name": "Сбросить салфетку"
       }
     },
     "image": {
       "map": {
         "name": "Карта"
+      }
+    },
+    "number": {
+      "volume": {
+        "name": "Громкость голоса"
+      }
+    },
+    "time": {
+      "dnd_start": {
+        "name": "Не беспокоить с"
+      },
+      "dnd_end": {
+        "name": "Не беспокоить до"
       }
     }
   },
@@ -192,6 +238,68 @@
         "rooms": {
           "name": "Комнаты",
           "description": "Номера комнат (10, 11, …) или названия, как на карте."
+        }
+      }
+    },
+    "clean_zone": {
+      "name": "Убрать зону",
+      "description": "Убрать прямоугольник на карте. Углы в метрах карты — те же координаты, что использует карточка.",
+      "fields": {
+        "x1": {
+          "name": "X1",
+          "description": "X первого угла, м."
+        },
+        "y1": {
+          "name": "Y1",
+          "description": "Y первого угла, м."
+        },
+        "x2": {
+          "name": "X2",
+          "description": "X противоположного угла, м."
+        },
+        "y2": {
+          "name": "Y2",
+          "description": "Y противоположного угла, м."
+        }
+      }
+    },
+    "goto": {
+      "name": "Поехать в точку",
+      "description": "Доехать до точки на карте и убрать вокруг неё.",
+      "fields": {
+        "x": {
+          "name": "X",
+          "description": "X на карте, м."
+        },
+        "y": {
+          "name": "Y",
+          "description": "Y на карте, м."
+        }
+      }
+    },
+    "set_room_settings": {
+      "name": "Настройки комнат",
+      "description": "Свой режим, мощность, подача воды и повторный проход для комнат. Включает настройки по комнатам.",
+      "fields": {
+        "rooms": {
+          "name": "Комнаты",
+          "description": "Номера или названия комнат."
+        },
+        "mode": {
+          "name": "Режим",
+          "description": "sweep, sweep_mop или mop."
+        },
+        "suction": {
+          "name": "Мощность",
+          "description": "silent, standard, medium или turbo."
+        },
+        "water": {
+          "name": "Вода",
+          "description": "low, mid или high."
+        },
+        "repeat": {
+          "name": "Повторный проход",
+          "description": "Убрать комнату дважды."
         }
       }
     }

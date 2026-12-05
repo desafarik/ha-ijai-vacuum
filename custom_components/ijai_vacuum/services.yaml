@@ -9,3 +9,62 @@ clean_rooms:
       example: "[10, 13]"
       selector:
         object:
+
+clean_zone:
+  target:
+    entity:
+      integration: ijai_vacuum
+      domain: vacuum
+  fields:
+    x1: &coord
+      required: true
+      selector:
+        number:
+          min: -100
+          max: 100
+          step: 0.01
+          unit_of_measurement: m
+          mode: box
+    y1: *coord
+    x2: *coord
+    y2: *coord
+
+goto:
+  target:
+    entity:
+      integration: ijai_vacuum
+      domain: vacuum
+  fields:
+    x: *coord
+    y: *coord
+
+set_room_settings:
+  target:
+    entity:
+      integration: ijai_vacuum
+      domain: vacuum
+  fields:
+    rooms:
+      required: true
+      example: "[10, 13]"
+      selector:
+        object:
+    mode:
+      required: true
+      selector:
+        select:
+          options: [sweep, sweep_mop, mop]
+    suction:
+      required: true
+      selector:
+        select:
+          options: [silent, standard, medium, turbo]
+    water:
+      required: true
+      selector:
+        select:
+          options: [low, mid, high]
+    repeat:
+      default: false
+      selector:
+        boolean:

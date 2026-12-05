@@ -57,6 +57,12 @@ class RobotState:
     current_map_id: int | None = None
     map_count: int | None = None
     volume: int | None = None
+    carpet_booster: bool | None = None
+    dnd_enabled: bool | None = None
+    dnd_start: str | None = None  # "HH:MM"
+    dnd_end: str | None = None
+    room_settings: dict[int, dict[str, Any]] = field(default_factory=dict)  # per-room preferences
+    room_settings_on: bool | None = None
     consumables: list[Consumable] = field(default_factory=list)
     model: str | None = None
     firmware: str | None = None

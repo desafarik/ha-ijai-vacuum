@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Final
 
 DOMAIN: Final = "ijai_vacuum"
-VERSION: Final = "0.1.3"
+VERSION: Final = "0.2.0"
 
 CONF_SESSION: Final = "session"      # Xiaomi Cloud session (user_id, ssecurity, service_token, region)
 CONF_DID: Final = "did"
@@ -32,4 +32,9 @@ ACTIVE_STATUSES: Final = {"sweeping", "sweeping_mopping", "mopping", "returning"
 CARD_URL: Final = f"/{DOMAIN}/ijai-vacuum-map-card.js"
 
 SERVICE_CLEAN_ROOMS: Final = "clean_rooms"
+SERVICE_CLEAN_ZONE: Final = "clean_zone"
+SERVICE_GOTO: Final = "goto"
+SERVICE_SET_ROOM_SETTINGS: Final = "set_room_settings"
+CONSUMABLES: Final = ("main_brush", "side_brush", "filter", "mop")
+HISTORY_INTERVAL: Final = timedelta(minutes=30)
 ATTR_ROOMS: Final = "rooms"

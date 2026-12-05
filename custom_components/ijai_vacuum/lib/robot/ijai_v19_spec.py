@@ -95,12 +95,16 @@ A_START_CHARGE = Action(3, 1, "start_charge")
 A_RESET_CONSUMABLE = Action(7, 1, "reset_consumable")
 A_SET_ROOM_CLEAN = Action(7, 3, "set_room_clean")  # in: room_ids(str), mode(0 global/1 edge), oper(0 stop/1 start/2 pause)
 A_SET_PREFERENCE_CLEAN = Action(7, 4, "set_preference_clean")
-A_GET_PREFERENCE_CLEAN = Action(7, 5, "get_preference_clean", safe_read=True)
+A_GET_PREFERENCE_CLEAN = Action(7, 5, "get_preference_clean", safe_read=True)  # in: map id; out: [prefs, on, prefs_ii, on_ii]
+A_SET_PREFERENCE_TYPE = Action(7, 6, "set_preference_type")  # in: 0 auto / 1 room / 2 material
+A_ERASE_PREFERENCE = Action(7, 8, "erase_preference")  # in: room ids, map id, prefer type
 A_SET_GO_CHARGING = Action(7, 7, "set_go_charging")  # in: 1 start / 0 stop
+A_PAUSE_POINT_CLEAN = Action(9, 2, "pause_point_clean")  # in: pause_type (0 pause)
 A_START_ZONE_CLEAN = Action(9, 3, "start_zone_clean")
+A_PAUSE_ZONE_CLEAN = Action(9, 4, "pause_zone_clean")  # in: pause_type (0 pause)
 A_SET_VIRTUAL_WALL = Action(9, 6, "set_virtual_wall")
-A_SET_ZONE_POINT = Action(9, 8, "set_zone_point")
-A_START_POINT_CLEAN_II = Action(9, 9, "start_point_clean_ii")
+A_SET_ZONE_POINT = Action(9, 8, "set_zone_point")  # in: "x1,y1,...,x4,y4" in metres (4 corners)
+A_START_POINT_CLEAN_II = Action(9, 9, "start_point_clean_ii")  # in: "x,y" in metres
 A_GET_MAP_LIST = Action(10, 1, "get_map_list", safe_read=True)
 A_SET_CUR_MAP = Action(10, 3, "set_cur_map")
 A_RENAME_MAP = Action(10, 5, "rename_map")
@@ -110,9 +114,13 @@ A_ARRANGE_ROOM = Action(10, 8, "arrange_room")
 A_SPLIT_ROOM = Action(10, 9, "split_room")
 A_GET_CUR_PATH = Action(10, 12, "get_cur_path", safe_read=True)
 A_GET_MAP_ROOM_LIST = Action(10, 13, "get_map_room_list", safe_read=True)
+A_SET_NOTDISTURB = Action(12, 1, "set_notdisturb")  # in: enable, start h, start m, end h, end m, timezone
 
 # Never sent by this application: delete map (10/4), reset map (10/10, 10/16), new map (10/11, 10/17).
 FORBIDDEN_ACTIONS = {(10, 4), (10, 10), (10, 11), (10, 16), (10, 17)}
+
+# consumable-index for reset_consumable (7/1)
+CONSUMABLE_INDEX = {"main_brush": 1, "side_brush": 2, "filter": 3, "mop": 4}
 
 # ---- enums ---------------------------------------------------------------
 STATUS_NAMES = {

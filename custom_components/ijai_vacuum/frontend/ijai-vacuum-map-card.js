@@ -6,11 +6,11 @@
  *   height: 420        # optional, px
  *   title: Robot       # optional; false hides the header
  *
- * The map comes from the integration over the websocket (`ijai_vacuum/map/subscribe`);
- * tap rooms to select them, then start cleaning right from the card.
+ * The map comes from the integration over the websocket (`ijai_vacuum/map/subscribe`).
+ * Modes: rooms (tap rooms, cleaned in the order tapped), zone (drag a rectangle), point (tap a spot).
  */
 
-const VERSION = '0.1.3'
+const VERSION = '0.2.0'
 
 const ROOM_MIN = 10, ROOM_MAX = 59, SEL_MIN = 60, SEL_MAX = 109
 const PIXEL_SCAN = 1, PIXEL_NEW = 2, PIXEL_WALL = 255
@@ -25,6 +25,9 @@ const I18N = {
     hint: 'Tap rooms on the map to select them', clear: 'Clear', noMap: 'Waiting for the map…',
     notFound: 'Entity not found', wrongEntity: 'This entity does not belong to the IJAI Vacuum integration',
     area: 'm²', min: 'min', zoomIn: 'Zoom in', zoomOut: 'Zoom out', fit: 'Fit map', updated: 'Map',
+    modes: { rooms: 'Rooms', zone: 'Zone', point: 'Point' },
+    zoneHint: 'Drag on the map to draw a zone', pointHint: 'Tap the map where the robot should go',
+    cleanZone: 'Clean zone', goPoint: 'Go here', zoneSize: (w, h) => `${w} × ${h} m`,
   },
   ru: {
     status: { cleaning: 'Уборка', docked: 'На базе', idle: 'Ожидание', paused: 'Пауза', returning: 'Едет на базу', error: 'Ошибка', unavailable: 'Недоступен' },
@@ -32,6 +35,9 @@ const I18N = {
     hint: 'Нажмите на комнаты на карте, чтобы выбрать их', clear: 'Сбросить', noMap: 'Ожидание карты…',
     notFound: 'Сущность не найдена', wrongEntity: 'Сущность не относится к интеграции IJAI Vacuum',
     area: 'м²', min: 'мин', zoomIn: 'Приблизить', zoomOut: 'Отдалить', fit: 'Вписать карту', updated: 'Карта',
+    modes: { rooms: 'Комнаты', zone: 'Зона', point: 'Точка' },
+    zoneHint: 'Проведите пальцем по карте, чтобы нарисовать зону', pointHint: 'Нажмите на карту, куда ехать роботу',
+    cleanZone: 'Убрать зону', goPoint: 'Поехать сюда', zoneSize: (w, h) => `${w} × ${h} м`,
   },
 }
 
@@ -73,6 +79,7 @@ async function decodeGrid(map) {
   return {
     data, width, height, c0, c1, r0, r1, cpm: sx,
     toScreen: (x, y) => [(x - b.min_x) * sx, height - (y - b.min_y) * sy],
+    toWorld: (x, y) => [b.min_x + x / sx, b.min_y + (height - y) / sy],
     roomAt: (x, y) => roomAtCell(Math.floor(x), Math.floor(height - y)),
     // furniture and obstacles are wall pixels inside rooms: a tap on them picks the nearest room
     roomNear: (x, y, radius) => {
@@ -167,6 +174,10 @@ const STYLE = `
   .btn:disabled { opacity: .45; cursor: default; }
   .btn.busy { opacity: .7; pointer-events: none; }
   .err { color: var(--error-color); font-size: 13px; }
+  .modes { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--secondary-background-color, rgba(127,127,127,.12)); align-self: flex-start; }
+  .modes button { border: none; background: none; font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; cursor: pointer; color: var(--secondary-text-color); }
+  .modes button[aria-pressed="true"] { background: var(--card-background-color); color: var(--primary-text-color); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .map svg.draw { cursor: crosshair; }
   @keyframes pulse { 0% { opacity: .45; transform: scale(1); } 100% { opacity: 0; transform: scale(2.4); } }
   .pulse { transform-box: fill-box; transform-origin: center; animation: pulse 1.8s ease-out infinite; }
   .robot { transition: transform 1.2s ease-in-out; }
@@ -183,6 +194,10 @@ class IjaiVacuumMapCard extends HTMLElement {
     this._vb = null
     this._pointers = new Map()
     this._gesture = { moved: false }
+    this._mode = 'rooms'   // rooms | zone | point
+    this._zone = null      // {x0, y0, x1, y1} in svg units
+    this._point = null     // {x, y} in svg units
+    this._drawing = null
     this._busy = null
     this._error = null
     this._built = false
@@ -275,7 +290,7 @@ class IjaiVacuumMapCard extends HTMLElement {
         <div class="map">
           <svg xmlns="${SVGNS}" preserveAspectRatio="xMidYMid meet" role="img">
             <image class="raster" style="image-rendering: pixelated"></image>
-            <g class="paths"></g><g class="zones"></g><g class="labels"></g><g class="charger"></g>
+            <g class="paths"></g><g class="zones"></g><g class="labels"></g><g class="target"></g><g class="charger"></g>
             <g class="robot"></g>
           </svg>
           <div class="empty"></div>
@@ -353,6 +368,14 @@ class IjaiVacuumMapCard extends HTMLElement {
     if (e.pointerType === 'mouse' && e.button !== 0) return
     try { this._svg.setPointerCapture(e.pointerId) } catch (_) { /* pointer already gone */ }
     this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (this._mode === 'zone' && this._pointers.size === 1 && this._grid && this._vb && this._canSelect()) {
+      // one finger draws the zone; a second finger cancels the drawing and pinches instead
+      const p = this._toSvg(e.clientX, e.clientY)
+      this._drawing = { prev: this._zone, x: p.x, y: p.y }
+      this._gesture = null
+      return
+    }
+    if (this._drawing) { this._zone = this._drawing.prev; this._drawing = null; this._drawTarget() }
     // a second finger turns the gesture into a pinch: it can no longer be a tap
     this._startGesture(this._pointers.size > 1 || !!this._gesture?.multi)
   }
@@ -376,11 +399,17 @@ class IjaiVacuumMapCard extends HTMLElement {
       if (this._grid && this._vb) {
         const p = this._toSvg(e.clientX, e.clientY)
         const k = this._vb.w / Math.max(1, this._svg.clientWidth || 400)
-        this._svg.classList.toggle('pointer', this._canSelect() && this._grid.roomNear(p.x, p.y, 14 * k) != null)
+        this._svg.classList.toggle('pointer', this._mode === 'rooms' && this._canSelect() && this._grid.roomNear(p.x, p.y, 14 * k) != null)
       }
       return
     }
     this._pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (this._drawing) {
+      const p = this._toSvg(e.clientX, e.clientY), d = this._drawing
+      this._zone = { x0: Math.min(d.x, p.x), y0: Math.min(d.y, p.y), x1: Math.max(d.x, p.x), y1: Math.max(d.y, p.y) }
+      this._drawTarget()
+      return
+    }
     const g = this._gesture, sv = g?.startVb
     if (!sv || !g.startMid || !this._grid) return
     const r = this._svg.getBoundingClientRect()
@@ -405,6 +434,16 @@ class IjaiVacuumMapCard extends HTMLElement {
 
   _up(e) {
     if (!this._pointers.has(e.pointerId)) return
+    if (this._drawing) {
+      this._pointers.delete(e.pointerId)
+      const z = this._zone, cpm = this._grid.cpm
+      // shorter than 0.3 m on a side: treat it as a mis-tap and keep the previous zone
+      if (!z || (z.x1 - z.x0) / cpm < 0.3 || (z.y1 - z.y0) / cpm < 0.3) this._zone = this._drawing.prev
+      this._drawing = null
+      this._drawTarget()
+      this._renderChrome()
+      return
+    }
     const g = this._gesture
     const tap = this._pointers.size === 1 && g && !g.moved && !g.multi
     this._pointers.delete(e.pointerId)
@@ -415,7 +454,14 @@ class IjaiVacuumMapCard extends HTMLElement {
     }
     this._gesture = null
     if (!tap || e.type !== 'pointerup') return
-    if (this._grid && this._vb && this._canSelect()) {
+    if (this._mode === 'point' && this._grid && this._vb && this._canSelect()) {
+      const p = this._toSvg(e.clientX, e.clientY)
+      this._point = { x: p.x, y: p.y }
+      this._drawTarget()
+      this._renderChrome()
+      return
+    }
+    if (this._mode === 'rooms' && this._grid && this._vb && this._canSelect()) {
       const p = this._toSvg(e.clientX, e.clientY)
       const k = this._vb.w / Math.max(1, this._svg.clientWidth || 400) // cells per screen px
       const room = this._grid.roomNear(p.x, p.y, 14 * k) // ~14 px finger tolerance
@@ -434,7 +480,7 @@ class IjaiVacuumMapCard extends HTMLElement {
     const g = this._grid
     if (!g || !this._svg) return
     const img = this._svg.querySelector('.raster')
-    img.setAttribute('href', renderRaster(g, !!this._dark, this._selected))
+    img.setAttribute('href', renderRaster(g, !!this._dark, this._mode === 'rooms' ? this._selected : new Set()))
     img.setAttribute('x', g.c0)
     img.setAttribute('y', g.height - g.r1 - 1)
     img.setAttribute('width', g.c1 - g.c0 + 1)
@@ -464,6 +510,14 @@ class IjaiVacuumMapCard extends HTMLElement {
       const [x1, y1] = S(a[0], a[1]), [x2, y2] = S(b[0], b[1])
       zones += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${danger}" stroke-width="${3 * k}" stroke-linecap="round"/>`
     }
+    const busyState = ['cleaning', 'paused', 'returning'].includes(this._stateObj?.state)
+    if (busyState) {
+      for (const z of m.zones || []) zones += `<polygon points="${pts(z)}" fill="${accent}" fill-opacity=".12" stroke="${accent}" stroke-width="${1.5 * k}"/>`
+      if (m.goto_point) {
+        const [gx, gy] = S(m.goto_point.x, m.goto_point.y)
+        zones += `<circle cx="${gx}" cy="${gy}" r="${6 * k}" fill="none" stroke="${accent}" stroke-width="${2 * k}"/>`
+      }
+    }
     svg.querySelector('.zones').innerHTML = zones
 
     let labels = ''
@@ -473,8 +527,9 @@ class IjaiVacuumMapCard extends HTMLElement {
       if (r.label) [lx, ly] = S(r.label.x, r.label.y)
       else if (r.bbox) [lx, ly] = S((r.bbox.min_x + r.bbox.max_x) / 2, (r.bbox.min_y + r.bbox.max_y) / 2)
       else continue
-      const sel = this._selected.has(r.id)
-      const name = r.name || `#${r.id}`
+      const sel = this._mode === 'rooms' && this._selected.has(r.id)
+      const order = sel ? [...this._selected].indexOf(r.id) + 1 : 0
+      const name = (order && this._selected.size > 1 ? `${order}. ` : '') + (r.name || `#${r.id}`)
       const fs = 12 * k, tw = name.length * fs * 0.58 + 14 * k
       labels += `<g transform="translate(${lx} ${ly})" style="pointer-events:none">
         <rect x="${-tw / 2}" y="${-11 * k}" width="${tw}" height="${22 * k}" rx="${11 * k}" fill="${sel ? accent : 'var(--card-background-color)'}" fill-opacity="${sel ? 1 : 0.88}" stroke="${sel ? 'none' : 'var(--divider-color)'}" stroke-width="${k}"/>
@@ -489,6 +544,8 @@ class IjaiVacuumMapCard extends HTMLElement {
         <path d="M${k} ${-4.5 * k} L${-2.5 * k} ${0.8 * k} H${0.2 * k} L${-1 * k} ${4.5 * k} L${2.8 * k} ${-0.8 * k} H0 Z" fill="${accent}"/></g>`
     }
     svg.querySelector('.charger').innerHTML = charger
+
+    this._drawTarget()
 
     const robotG = svg.querySelector('.robot')
     if (m.robot) {
@@ -507,6 +564,28 @@ class IjaiVacuumMapCard extends HTMLElement {
     } else {
       robotG.style.display = 'none'
     }
+  }
+
+  // the zone being drawn / the chosen point
+  _drawTarget() {
+    const svg = this._svg, g = this._grid
+    if (!svg || !g || !this._vb) return
+    const k = this._k || this._vb.w / Math.max(1, svg.clientWidth || 400)
+    const accent = 'var(--primary-color)'
+    let html = ''
+    if (this._mode === 'zone' && this._zone) {
+      const z = this._zone
+      const w = ((z.x1 - z.x0) / g.cpm).toFixed(1), h = ((z.y1 - z.y0) / g.cpm).toFixed(1)
+      html += `<rect x="${z.x0}" y="${z.y0}" width="${z.x1 - z.x0}" height="${z.y1 - z.y0}" fill="${accent}" fill-opacity=".18" stroke="${accent}" stroke-width="${2 * k}" stroke-dasharray="${5 * k} ${3 * k}"/>
+        <text x="${(z.x0 + z.x1) / 2}" y="${(z.y0 + z.y1) / 2}" text-anchor="middle" dominant-baseline="central" font-size="${12 * k}" font-weight="600" fill="var(--primary-text-color)" style="pointer-events:none">${esc(this._t.zoneSize(w, h))}</text>`
+    }
+    if (this._mode === 'point' && this._point) {
+      const p = this._point
+      html += `<g transform="translate(${p.x} ${p.y})"><circle r="${10 * k}" fill="${accent}" fill-opacity=".2"/>
+        <circle r="${4.5 * k}" fill="${accent}" stroke="var(--card-background-color)" stroke-width="${1.5 * k}"/></g>`
+    }
+    svg.querySelector('.target').innerHTML = html
+    svg.classList.toggle('draw', this._mode !== 'rooms' && this._canSelect())
   }
 
   // ---- header / footer ------------------------------------------------------
@@ -559,12 +638,20 @@ class IjaiVacuumMapCard extends HTMLElement {
     const unavailable = state === 'unavailable'
     const busy = (k) => (this._busy === k ? ' busy' : '')
 
+    const idle = !(cleaning || paused || returning)
+    const mode = this._mode
+    const modes = idle && this._map ? `<div class="modes" role="group">${['rooms', 'zone', 'point'].map((m) =>
+      `<button data-mode="${m}" aria-pressed="${m === mode}">${esc(t.modes[m])}</button>`).join('')}</div>` : ''
     let chips = ''
-    if (cleaning || paused || returning) {
+    if (!idle) {
       const last = (a.last_rooms || []).map((id) => names.get(id)).filter(Boolean)
       chips = last.length ? last.map((n) => `<span class="chip" style="cursor:default">${esc(n)}</span>`).join('') : ''
+    } else if (mode === 'zone') {
+      chips = `<span class="hint">${esc(t.zoneHint)}</span>${this._zone ? `<button class="link" data-act="clear">${esc(t.clear)}</button>` : ''}`
+    } else if (mode === 'point') {
+      chips = `<span class="hint">${esc(t.pointHint)}</span>${this._point ? `<button class="link" data-act="clear">${esc(t.clear)}</button>` : ''}`
     } else if (sel.length) {
-      chips = sel.map((id) => `<button class="chip" data-room="${id}">${esc(names.get(id) || id)} ✕</button>`).join('') +
+      chips = sel.map((id, i) => `<button class="chip" data-room="${id}">${sel.length > 1 ? `${i + 1}. ` : ''}${esc(names.get(id) || id)} ✕</button>`).join('') +
         `<button class="link" data-act="clear">${esc(t.clear)}</button>`
     } else if (this._map) {
       chips = `<span class="hint">${esc(t.hint)}</span>`
@@ -573,9 +660,11 @@ class IjaiVacuumMapCard extends HTMLElement {
     let main = ''
     if (cleaning) main = `<button class="btn primary${busy('pause')}" data-act="pause">${icon('pause')}${esc(t.pause)}</button>`
     else if (paused) main = `<button class="btn primary${busy('resume')}" data-act="resume">${icon('play')}${esc(t.resume)}</button>`
+    else if (mode === 'zone') main = `<button class="btn primary${busy('zone')}" data-act="zone" ${this._zone && !unavailable ? '' : 'disabled'}>${icon('play')}${esc(t.cleanZone)}</button>`
+    else if (mode === 'point') main = `<button class="btn primary${busy('point')}" data-act="point" ${this._point && !unavailable ? '' : 'disabled'}>${icon('play')}${esc(t.goPoint)}</button>`
     else main = `<button class="btn primary${busy('clean')}" data-act="clean" ${sel.length && !unavailable ? '' : 'disabled'}>${icon('play')}${esc(sel.length ? t.cleanN(sel.length) : t.clean)}</button>`
     const dockDisabled = unavailable || state === 'docked' || returning
-    foot.innerHTML = `<div class="chips">${chips}</div>
+    foot.innerHTML = `${modes}<div class="chips">${chips}</div>
       <div class="actions">${main}<button class="btn secondary${busy('dock')}" data-act="dock" ${dockDisabled ? 'disabled' : ''}>${icon('home')}${esc(t.dock)}</button></div>
       ${this._cmdError ? `<div class="err">${esc(this._cmdError)}</div>` : ''}`
   }
@@ -583,12 +672,31 @@ class IjaiVacuumMapCard extends HTMLElement {
   async _onFootClick(e) {
     const room = e.target.closest('[data-room]')?.dataset.room
     if (room) { this._selected.delete(Number(room)); this._redrawRaster(); this._drawOverlays(); this._renderChrome(); return }
+    const mode = e.target.closest('[data-mode]')?.dataset.mode
+    if (mode) {
+      this._mode = mode
+      this._redrawRaster(); this._drawOverlays(); this._renderChrome()
+      return
+    }
     const act = e.target.closest('[data-act]')?.dataset.act
     if (!act || e.target.closest('button')?.disabled) return
-    if (act === 'clear') { this._selected.clear(); this._redrawRaster(); this._drawOverlays(); this._renderChrome(); return }
+    if (act === 'clear') {
+      if (this._mode === 'zone') this._zone = null
+      else if (this._mode === 'point') this._point = null
+      else this._selected.clear()
+      this._redrawRaster(); this._drawOverlays(); this._renderChrome()
+      return
+    }
     const entity_id = this._config.entity
+    const g = this._grid
+    const world = (x, y) => g.toWorld(x, y).map((v) => Math.round(v * 1000) / 1000)
     const calls = {
       clean: () => this._hass.callService('ijai_vacuum', 'clean_rooms', { entity_id, rooms: [...this._selected] }),
+      zone: () => {
+        const [x1, y1] = world(this._zone.x0, this._zone.y0), [x2, y2] = world(this._zone.x1, this._zone.y1)
+        return this._hass.callService('ijai_vacuum', 'clean_zone', { entity_id, x1, y1, x2, y2 })
+      },
+      point: () => { const [x, y] = world(this._point.x, this._point.y); return this._hass.callService('ijai_vacuum', 'goto', { entity_id, x, y }) },
       pause: () => this._hass.callService('vacuum', 'pause', { entity_id }),
       resume: () => this._hass.callService('vacuum', 'start', { entity_id }),
       dock: () => this._hass.callService('vacuum', 'return_to_base', { entity_id }),
@@ -599,6 +707,9 @@ class IjaiVacuumMapCard extends HTMLElement {
     try {
       await calls[act]()
       if (act === 'clean') { this._selected.clear(); this._redrawRaster(); this._drawOverlays() }
+      if (act === 'zone') this._zone = null
+      if (act === 'point') this._point = null
+      if (act === 'zone' || act === 'point') this._drawTarget()
     } catch (err) {
       this._cmdError = err?.message || String(err)
     } finally {

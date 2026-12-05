@@ -1,11 +1,13 @@
-"""One "clean this room" button per room of the map, added as rooms appear."""
+"""Buttons: one "clean this room" per room of the map (added as rooms appear), consumable resets."""
 
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import CONSUMABLES
 from .coordinator import IjaiConfigEntry
 from .entity import IjaiEntity
 
@@ -24,6 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: IjaiConfigEntry, add: Ad
         if new:
             add([RoomCleanButton(entry, r["id"]) for r in new])
 
+    add([ResetConsumableButton(entry, c) for c in CONSUMABLES])
     add_new_rooms()
     entry.async_on_unload(entry.runtime_data.map.async_add_listener(add_new_rooms))
 
@@ -59,3 +62,18 @@ class RoomCleanButton(IjaiEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.run(lambda: self.data.adapter.clean_rooms([self.room_id]))
+
+
+class ResetConsumableButton(IjaiEntity, ButtonEntity):
+    """Set a consumable back to 100 % after replacing it. Cannot be undone."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:restore"
+
+    def __init__(self, entry: IjaiConfigEntry, key: str) -> None:
+        super().__init__(entry, f"reset_{key}")
+        self.key = key
+        self._attr_translation_key = f"reset_{key}"
+
+    async def async_press(self) -> None:
+        await self.run(lambda: self.data.adapter.reset_consumable(self.key))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import math
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -24,7 +25,8 @@ MOP = (59, 130, 246)
 PAD = 8
 SCALE = 3
 
-_FONT_PATHS = ("DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
+# bundled: DejaVu Sans, Latin + Cyrillic subset (license in fonts/LICENSE_DEJAVU)
+_FONT_PATHS = (str(Path(__file__).parent / "fonts" / "DejaVuSans.ttf"), "DejaVuSans.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "arial.ttf")
 
 

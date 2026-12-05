@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 import voluptuous as vol
@@ -19,10 +20,10 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import ATTR_ROOMS, DOMAIN, SERVICE_CLEAN_ROOMS
+from .const import ATTR_ROOMS, DOMAIN, SERVICE_CLEAN_ROOMS, SERVICE_CLEAN_ZONE, SERVICE_GOTO, SERVICE_SET_ROOM_SETTINGS
 from .coordinator import IjaiConfigEntry
 from .entity import IjaiEntity
-from .lib.robot.ijai_v19_spec import SUCTION_NAMES
+from .lib.robot.ijai_v19_spec import MODE_NAMES, SUCTION_NAMES, WATER_NAMES
 
 ACTIVITY = {
     "sleep": VacuumActivity.IDLE,
@@ -45,6 +46,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: IjaiConfigEntry, add: Ad
         SERVICE_CLEAN_ROOMS,
         {vol.Required(ATTR_ROOMS): vol.All(cv.ensure_list, [vol.Any(vol.Coerce(int), cv.string)])},
         "async_clean_rooms",
+    )
+    platform.async_register_entity_service(
+        SERVICE_CLEAN_ZONE,
+        {vol.Required("x1"): vol.Coerce(float), vol.Required("y1"): vol.Coerce(float),
+         vol.Required("x2"): vol.Coerce(float), vol.Required("y2"): vol.Coerce(float)},
+        "async_clean_zone",
+    )
+    platform.async_register_entity_service(
+        SERVICE_GOTO,
+        {vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float)},
+        "async_goto",
+    )
+    platform.async_register_entity_service(
+        SERVICE_SET_ROOM_SETTINGS,
+        {vol.Required(ATTR_ROOMS): vol.All(cv.ensure_list, [vol.Any(vol.Coerce(int), cv.string)]),
+         vol.Required("mode"): vol.In(list(MODE_NAMES.values())),
+         vol.Required("suction"): vol.In(list(SUCTION_NAMES.values())),
+         vol.Required("water"): vol.In(list(WATER_NAMES.values())),
+         vol.Optional("repeat", default=False): cv.boolean},
+        "async_set_room_settings",
     )
 
 
@@ -95,6 +116,9 @@ class IjaiVacuum(IjaiEntity, StateVacuumEntity):
             "rooms": rooms,
             "last_rooms": [int(x) for x in self.data.adapter._last_rooms.split(",") if x],  # noqa: SLF001
             "local_connection": st.local_ok if st else None,
+            "room_settings": {str(k): v for k, v in st.room_settings.items()} if st else {},
+            "room_settings_on": st.room_settings_on if st else None,
+            "last_cleanings": [datetime.fromtimestamp(t, timezone.utc).isoformat() for t in self.data.history[:10]],
         }
 
     async def async_start(self) -> None:
@@ -149,6 +173,25 @@ class IjaiVacuum(IjaiEntity, StateVacuumEntity):
     def _handle_coordinator_update(self) -> None:
         self._check_segments_changed()
         super()._handle_coordinator_update()
+
+    async def async_clean_zone(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        """Clean a rectangle; corners in map metres (the coordinates of the map card / map JSON)."""
+        await self.run(lambda: self.data.adapter.clean_zone(x1, y1, x2, y2))
+
+    async def async_goto(self, x: float, y: float) -> None:
+        """Drive to a point (map metres) and spot-clean there."""
+        await self.run(lambda: self.data.adapter.goto_point(x, y))
+
+    async def async_set_room_settings(self, rooms: list[int | str], mode: str, suction: str, water: str,
+                                      repeat: bool = False) -> None:
+        """Own mode / suction / water / second pass for the given rooms (switches room settings on)."""
+        ids = self._resolve_rooms(rooms)
+        map_id = self.st.current_map_id if self.st else None
+
+        async def go() -> None:
+            for rid in ids:
+                await self.data.adapter.set_room_settings(rid, map_id, mode, suction, water, repeat)
+        await self.run(go)
 
     async def async_clean_rooms(self, rooms: list[int | str]) -> None:
         """Clean the given rooms: room ids (10, 11, …) or room names as shown in the map."""

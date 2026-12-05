@@ -5,7 +5,7 @@ see where the robot is, tap rooms on the map and start cleaning right from your 
 
 [Русская версия ниже](#по-русски)
 
-> **Status: beta (0.1.3).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
+> **Status: beta (0.2.0).** The protocol, cloud login and map decoding are verified on a real robot; the Home Assistant integration itself is new — please report issues.
 
 ## Features
 
@@ -13,10 +13,14 @@ see where the robot is, tap rooms on the map and start cleaning right from your 
 |---|---|
 | Setup | Xiaomi account login **by QR code** (Mi Home app) — your password never reaches Home Assistant. Then pick the robot from the account. Nothing is hard-coded. |
 | Vacuum entity | start / pause / resume / stop / return to dock / locate, fan speed |
-| Rooms | service `ijai_vacuum.clean_rooms` (room ids or names) and one **"Clean ⟨room⟩"** button per room |
-| Sensors | battery, status, cleaning area, cleaning time, cleaning type, installed container, status code, map update time, consumables (main brush, side brush, filter, mop pad: % and hours left) |
-| Settings | cleaning mode (vacuum / vacuum+mop / mop), suction power, water flow, second pass |
-| Map | `image` entity (works in any picture card) **and** the interactive Lovelace card `custom:ijai-vacuum-map-card` |
+| Rooms | service `ijai_vacuum.clean_rooms` (room ids or names, cleaned in the given order) and one **"Clean ⟨room⟩"** button per room |
+| Zone and point | services `ijai_vacuum.clean_zone` and `ijai_vacuum.goto`; or draw a zone / tap a point on the map card |
+| Per-room settings | service `ijai_vacuum.set_room_settings` (mode, suction, water, second pass per room) and a *Room settings* switch |
+| Sensors | battery, status, cleaning area, cleaning time, cleaning type, installed container, status code, map update time, consumables (main brush, side brush, filter, mop pad: % and hours left), last cleaning, cleanings in 30 days, area and duration of the last cleaning |
+| Settings | cleaning mode (vacuum / vacuum+mop / mop), suction power, water flow, second pass, carpet boost, voice volume, do not disturb (on/off, from, until) |
+| Maintenance | *Reset* buttons for main brush, side brush, filter, mop pad (after replacing them) |
+| Map | `image` entity with room names (works in any picture card) **and** the interactive Lovelace card `custom:ijai-vacuum-map-card` |
+| Diagnostics | Settings → Devices → robot → ⋮ → *Download diagnostics*: state, capabilities and map summary with tokens, ids, MAC and IPs removed. Attach it to bug reports. |
 
 ### Map card
 
@@ -33,9 +37,14 @@ height: 420                    # optional, px
 title: Robot                   # optional
 show_header: true              # optional
 ```
-Zoom with the wheel or a pinch, drag to pan, double-click to fit. Tap rooms to select them, then
-press **Clean N rooms**. While cleaning the card shows Pause / Resume and Dock, the robot's
-position and heading, its path and the area already cleaned.
+Zoom with the wheel or a pinch, drag to pan, double-click (mouse) or ⤢ to fit. Three modes:
+
+* **Rooms**: tap rooms to select them (numbers show the cleaning order), then **Clean N rooms**.
+* **Zone**: drag on the map to draw a rectangle, then **Clean zone**.
+* **Point**: tap where the robot should go, then **Go here**.
+
+While cleaning the card shows Pause / Resume and Dock, the robot's position and heading, its path,
+the area already cleaned and the active zone.
 
 ### How it talks to the robot
 
@@ -50,10 +59,13 @@ expires, Home Assistant asks you to log in again (Repairs → re-authenticate).
 
 ### Verified on a real robot
 
-Firmware 4.3.3_0081: status, map, room cleaning, pause, resume, return to dock, consumables.
-**Not yet verified**: whole-home cleaning (`vacuum.start` from idle), stop, locate, changing mode /
-suction / water / second pass. They are sent as defined in the device's MIoT spec. Zone and spot
-cleaning, room editing and virtual walls editing are not implemented. Map reset/delete commands are
+Firmware 4.3.3_0081, read: status, map, consumables, carpet boost, volume, do-not-disturb, room
+settings, cleaning history. Commands go through Xiaomi Cloud; the robot acknowledged room cleaning
+in earlier tests. **Not yet verified on the robot from Home Assistant**: every command and setting
+(cleaning, pause, dock, zone, point, mode / suction / water, consumable reset, volume, DND, room
+settings). They are sent exactly as the vendor app does (MIoT spec + app plugin). Xiaomi Cloud keeps only
+the end time of past cleanings; the area and duration of the last cleaning are remembered by the
+integration. Room editing and virtual walls editing are not implemented. Map reset/delete commands are
 never sent.
 
 ## Installation
@@ -84,7 +96,22 @@ data:
   rooms: [10, 13]        # or names: ["Kitchen", "Hall"]
 ```
 
-Room ids and names are in the vacuum entity's `rooms` attribute.
+```yaml
+action: ijai_vacuum.clean_zone          # corners in map metres
+target: { entity_id: vacuum.robot_vacuum }
+data: { x1: -1.2, y1: 0.5, x2: 1.0, y2: 2.4 }
+
+action: ijai_vacuum.goto
+target: { entity_id: vacuum.robot_vacuum }
+data: { x: 0.8, y: 1.6 }
+
+action: ijai_vacuum.set_room_settings
+target: { entity_id: vacuum.robot_vacuum }
+data: { rooms: ["Kitchen"], mode: sweep_mop, suction: turbo, water: high, repeat: true }
+```
+
+Room ids and names are in the vacuum entity's `rooms` attribute, per-room settings in `room_settings`.
+Map coordinates are the map's own metres; the easiest way to get a zone is to draw it on the card.
 
 ## Privacy and security
 
@@ -95,6 +122,7 @@ Room ids and names are in the vacuum entity's `rooms` attribute.
 ## Credits
 
 Map decryption and protobuf schema: [`vacuum-map-parser-ijai`](https://pypi.org/project/vacuum-map-parser-ijai/) (Apache-2.0).
+Map labels use a subset of [DejaVu Sans](https://dejavu-fonts.github.io/) (license in `custom_components/ijai_vacuum/fonts/LICENSE_DEJAVU`).
 Not affiliated with Xiaomi.
 
 ---
@@ -109,8 +137,14 @@ Not affiliated with Xiaomi.
 QR-код приложением Mi Home → выбрать робота.
 
 **Что появится:** пылесос (старт, пауза, на базу, мощность), датчики (заряд, статус, площадь и время уборки,
-расходники), настройки (режим, мощность, вода, повторный проход), кнопки «Убрать: ⟨комната⟩», сервис
-`ijai_vacuum.clean_rooms`, картинка карты и интерактивная карточка.
+расходники, последняя уборка, уборок за 30 дней, площадь и длительность последней уборки), настройки
+(режим, мощность, вода, повторный проход, усиление на коврах, громкость, «не беспокоить» с/до),
+кнопки «Убрать: ⟨комната⟩» и «Сбросить ⟨расходник⟩», службы `clean_rooms`, `clean_zone`, `goto`,
+`set_room_settings` (свои настройки для каждой комнаты), картинка карты с названиями комнат,
+интерактивная карточка и файл диагностики без токенов и адресов.
+
+**Карточка:** три режима — «Комнаты» (номера показывают порядок уборки), «Зона» (нарисуйте прямоугольник
+пальцем) и «Точка» (нажмите, куда ехать).
 
 **Карточка карты без кода:** «Изменить панель» → «Добавить карточку» → на вкладке «Объекты» выберите
 робота — карта будет в «Предложениях» (раздел «Сообщество»); или найдите «Карта робота-пылесоса (IJAI)»
@@ -119,5 +153,6 @@ QR-код приложением Mi Home → выбрать робота.
 **Связь:** статус — по локальной сети; команды и карта — через Xiaomi Cloud (локальные команды прошивка
 4.3.x принимает, но не выполняет). Пароль Xiaomi не запрашивается и не хранится.
 
-**Проверено на роботе:** статус, карта, уборка комнат, пауза, продолжить, на базу, расходники.
-**Не проверено:** уборка всей квартиры, стоп, поиск робота, смена режима/мощности/воды/повторного прохода.
+**Проверено на роботе (чтение):** статус, карта, расходники, ковры, громкость, «не беспокоить»,
+настройки комнат, история. **Не проверено из Home Assistant:** все команды и изменение настроек — они
+отправляются так же, как это делает приложение Mi Home.

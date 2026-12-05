@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
 from typing import Any
@@ -26,6 +27,8 @@ STATE_PROPS = [
     spec.STATUS, spec.FAULT, spec.MODE, spec.SWEEP_TYPE, spec.BATTERY, spec.VOLUME,
     spec.REPEAT, spec.DOOR, spec.CLOTH, spec.SUCTION, spec.WATER,
     spec.CLEANING_TIME, spec.CLEANING_AREA, spec.CUR_MAP_ID, spec.MAP_NUM,
+    spec.CARPET_BOOSTER,
+    spec.DND_ENABLE, spec.DND_START_H, spec.DND_START_M, spec.DND_END_H, spec.DND_END_M,
 ]
 CONSUMABLE_PROPS = [
     spec.MAIN_BRUSH_LIFE, spec.MAIN_BRUSH_HOURS, spec.SIDE_BRUSH_LIFE, spec.SIDE_BRUSH_HOURS,
@@ -54,10 +57,15 @@ class IjaiV19Adapter(RobotAdapter):
         self._info: dict[str, Any] = {}
         self._consumables: list[Consumable] = []
         self._consumables_at = 0.0
+        self._room_prefs: dict[int, dict[str, Any]] = {}
+        self._room_prefs_raw: list[str] = []
+        self._room_prefs_on: bool | None = None
         self._consumables_every = consumables_every
         self._map_hash: str | None = None
         self._map: MapModel | None = None
         self._last_rooms: str = ""
+        # what the last start command was, so pause/resume use the matching action
+        self._last_task: tuple[str, Any] = ("rooms", "")
         self._cloud_auth_required = False
 
     # ------------------------------------------------------------------ lifecycle
@@ -119,24 +127,30 @@ class IjaiV19Adapter(RobotAdapter):
     def capabilities(self) -> list[Capability]:
         V, E = Support.VERIFIED, Support.EXPERIMENTAL
         return [
-            Capability("state", V, "статус, батарея, режим — локально"),
-            Capability("map", V, "карта из Xiaomi Cloud, обновление каждые 5–10 с во время уборки"),
-            Capability("clean_rooms", V, "через облако"),
-            Capability("pause", V, "через облако"),
-            Capability("resume", V, "через облако, продолжает текущую уборку"),
-            Capability("dock", V, "через облако"),
-            Capability("clean_all", E, "уборка всей квартиры: команда из спецификации, на роботе не проверялась"),
-            Capability("stop", E, "остановка без возврата на базу: не проверялась"),
-            Capability("locate", E, "звуковой сигнал «найти робота»: не проверялся"),
-            Capability("mode", E, "сухая / сухая+влажная / влажная: не проверялось", list(_MODE_VALUES)),
-            Capability("suction", E, "мощность всасывания: не проверялась", list(_SUCTION_VALUES)),
-            Capability("water", E, "подача воды: не проверялась", list(_WATER_VALUES)),
-            Capability("repeat", E, "повторный проход: не проверялся"),
-            Capability("consumables", V, "ресурс расходников — только чтение"),
-            Capability("zone_clean", Support.UNSUPPORTED, "формат координат ещё не проверен"),
-            Capability("point_clean", Support.UNSUPPORTED, "формат координат ещё не проверен"),
-            Capability("room_edit", Support.UNSUPPORTED, "переименование/разделение комнат на роботе пока не реализовано"),
-            Capability("virtual_walls_edit", Support.UNSUPPORTED, "стены и запретные зоны пока только отображаются"),
+            Capability("state", V, "status, battery, mode: local, cloud fallback"),
+            Capability("map", V, "map from Xiaomi Cloud, every 10 s while cleaning"),
+            Capability("clean_rooms", E, "cloud 7/3; acknowledged by the robot, run from HA not yet checked"),
+            Capability("pause", E, "cloud"),
+            Capability("resume", E, "cloud"),
+            Capability("dock", E, "cloud 7/7"),
+            Capability("clean_all", E, "cloud 7/3 with no rooms"),
+            Capability("stop", E, "cloud"),
+            Capability("locate", E, "find-robot sound"),
+            Capability("mode", E, "sweep / sweep+mop / mop", list(_MODE_VALUES)),
+            Capability("suction", E, "suction power", list(_SUCTION_VALUES)),
+            Capability("water", E, "water flow", list(_WATER_VALUES)),
+            Capability("repeat", E, "second pass"),
+            Capability("consumables", V, "life of brushes, filter, mop: read"),
+            Capability("consumable_reset", E, "7/1 reset-consumable"),
+            Capability("zone_clean", E, "9/8 set-zone-point + 9/3, four corners in metres (vendor app format)"),
+            Capability("point_clean", E, "9/9 start-point-clean-ii, x,y in metres"),
+            Capability("volume", E, "4/2, 0..10"),
+            Capability("carpet_booster", E, "7/44"),
+            Capability("dnd", E, "12/1 set-notdisturb"),
+            Capability("history", V, "end times of cleanings from cloud event 7.2"),
+            Capability("room_preferences", E, "7/5 read, 7/4 + 7/6 write; entries type_id_mode_suction_water_twice_carpet (vendor app)"),
+            Capability("room_edit", Support.UNSUPPORTED, "rename/split rooms is not implemented"),
+            Capability("virtual_walls_edit", Support.UNSUPPORTED, "walls and no-go zones are shown only"),
         ]
 
     # ------------------------------------------------------------------ state
@@ -195,6 +209,11 @@ class IjaiV19Adapter(RobotAdapter):
         st.current_map_id = v.get("cur_map_id")
         st.map_count = v.get("map_num")
         st.volume = v.get("volume")
+        st.carpet_booster = bool(v["carpet_booster"]) if "carpet_booster" in v else None
+        if "dnd_enable" in v:
+            st.dnd_enabled = bool(v["dnd_enable"])
+            st.dnd_start = f"{v.get('dnd_start_hour', 0):02d}:{v.get('dnd_start_minute', 0):02d}"
+            st.dnd_end = f"{v.get('dnd_end_hour', 0):02d}:{v.get('dnd_end_minute', 0):02d}"
 
         if time.time() - self._consumables_at > self._consumables_every:
             try:
@@ -208,7 +227,10 @@ class IjaiV19Adapter(RobotAdapter):
                 self._consumables_at = time.time()
             except (MiioError, CloudError, OSError):
                 pass
+            await self._read_room_prefs(st.current_map_id)
         st.consumables = self._consumables
+        st.room_settings = self._room_prefs
+        st.room_settings_on = self._room_prefs_on
         return st
 
     # ------------------------------------------------------------------ map
@@ -277,6 +299,7 @@ class IjaiV19Adapter(RobotAdapter):
 
     async def clean_all(self) -> None:
         self._last_rooms = ""
+        self._last_task = ("rooms", "")
         await self._cloud_action(spec.A_SET_ROOM_CLEAN, ["", 0, 1])
 
     async def clean_rooms(self, room_ids: list[int]) -> None:
@@ -286,13 +309,46 @@ class IjaiV19Adapter(RobotAdapter):
             raise CommandError("invalid room id")
         ids = ",".join(str(r) for r in room_ids)
         self._last_rooms = ids
+        self._last_task = ("rooms", ids)
         await self._cloud_action(spec.A_SET_ROOM_CLEAN, [ids, 0, 1])
 
+    async def clean_zone(self, x1: float, y1: float, x2: float, y2: float) -> None:
+        """Clean one rectangle given by two opposite corners in map metres (same as the map JSON)."""
+        x0, x1_ = sorted((float(x1), float(x2)))
+        y0, y1_ = sorted((float(y1), float(y2)))
+        if x1_ - x0 < 0.3 or y1_ - y0 < 0.3:
+            raise CommandError("zone is too small (min 0.3 m)")
+        if x1_ - x0 > 30 or y1_ - y0 > 30:
+            raise CommandError("zone is too large")
+        corners = [(x0, y1_), (x0, y0), (x1_, y0), (x1_, y1_)]  # order used by the vendor app
+        pts = ",".join(f"{c:.3f}" for p in corners for c in p)
+        await self._cloud_action(spec.A_SET_ZONE_POINT, [pts])
+        self._last_task = ("zone", pts)
+        await self._cloud_action(spec.A_START_ZONE_CLEAN, [])
+
+    async def goto_point(self, x: float, y: float) -> None:
+        """Send the robot to a point (map metres) and spot-clean there."""
+        pt = f"{float(x):.3f},{float(y):.3f}"
+        self._last_task = ("point", pt)
+        await self._cloud_action(spec.A_START_POINT_CLEAN_II, [pt])
+
     async def pause(self) -> None:
-        await self._cloud_action(spec.A_SET_ROOM_CLEAN, [self._last_rooms, 0, 2])
+        kind, _ = self._last_task
+        if kind == "zone":
+            await self._cloud_action(spec.A_PAUSE_ZONE_CLEAN, [0])
+        elif kind == "point":
+            await self._cloud_action(spec.A_PAUSE_POINT_CLEAN, [0])
+        else:
+            await self._cloud_action(spec.A_SET_ROOM_CLEAN, [self._last_rooms, 0, 2])
 
     async def resume(self) -> None:
-        await self._cloud_action(spec.A_SET_ROOM_CLEAN, [self._last_rooms, 0, 1])
+        kind, arg = self._last_task
+        if kind == "zone":
+            await self._cloud_action(spec.A_START_ZONE_CLEAN, [])
+        elif kind == "point":
+            await self._cloud_action(spec.A_START_POINT_CLEAN_II, [arg])
+        else:
+            await self._cloud_action(spec.A_SET_ROOM_CLEAN, [self._last_rooms, 0, 1])
 
     async def stop(self) -> None:
         await self._cloud_action(spec.A_SET_ROOM_CLEAN, [self._last_rooms, 0, 0])
@@ -319,3 +375,110 @@ class IjaiV19Adapter(RobotAdapter):
             props.append((spec.REPEAT, 1 if repeat else 0))
         if props:
             await self._cloud_set(props)
+
+    # ------------------------------------------------------------------ settings, maintenance
+    async def reset_consumable(self, key: str) -> None:
+        idx = spec.CONSUMABLE_INDEX.get(key)
+        if idx is None:
+            raise CommandError(f"unknown consumable: {key}")
+        await self._cloud_action(spec.A_RESET_CONSUMABLE, [idx])
+        self._consumables_at = 0.0  # re-read on the next update
+
+    async def set_volume(self, volume: int) -> None:
+        if not 0 <= int(volume) <= 10:
+            raise CommandError("volume must be 0..10")
+        await self._cloud_set([(spec.VOLUME, int(volume))])
+
+    async def set_carpet_booster(self, on: bool) -> None:
+        await self._cloud_set([(spec.CARPET_BOOSTER, 1 if on else 0)])
+
+    async def set_dnd(self, enabled: bool, start: str, end: str, utc_offset_s: int) -> None:
+        """start/end are local "HH:MM". The robot takes all fields at once (12/1).
+
+        The vendor app sends the phone's JS getTimezoneOffset() in seconds: UTC+3 -> -10800.
+        """
+        try:
+            sh, sm = (int(x) for x in start.split(":")[:2])
+            eh, em = (int(x) for x in end.split(":")[:2])
+        except (ValueError, AttributeError) as exc:
+            raise CommandError("time must be HH:MM") from exc
+        if not (0 <= sh < 24 and 0 <= eh < 24 and 0 <= sm < 60 and 0 <= em < 60):
+            raise CommandError("time must be HH:MM")
+        await self._cloud_action(spec.A_SET_NOTDISTURB, [1 if enabled else 0, sh, sm, eh, em, -int(utc_offset_s)])
+
+    async def last_cleanings(self, days: int = 30, limit: int = 50) -> list[int]:
+        """Unix times when cleanings ended (event 7.2 kept by Xiaomi Cloud), newest first."""
+        dev = await self._ensure_cloud_device()
+        if not dev or not self.cloud:
+            return []
+        now = int(time.time())
+        try:
+            res = await self.cloud.call("/user/get_user_device_data", {
+                "did": dev.did, "key": "7.2", "type": "event",
+                "time_start": now - days * 86400, "time_end": now, "limit": limit,
+            })
+        except (CloudError, OSError) as exc:
+            _LOGGER.debug("cleaning history not available: %s", exc)
+            return []
+        rows = res.get("result") if isinstance(res, dict) else None
+        return sorted((int(r["time"]) for r in rows or [] if r.get("time")), reverse=True)
+
+    # ------------------------------------------------------------------ per-room settings
+    # Entry format of the vendor app: "<type>_<room>_<mode>_<suction>_<water>_<twice>_<carpet>",
+    # type 1 = room. The whole list is sent at once as a JSON array of strings (7/4).
+    async def _read_room_prefs(self, map_id: int | None) -> None:
+        dev = await self._ensure_cloud_device()
+        if not dev or not self.cloud or map_id is None:
+            return
+        try:
+            res = await self.cloud.miot_action(dev.did, 7, 5, [map_id])
+        except (CloudError, OSError) as exc:
+            _LOGGER.debug("room preferences not available: %s", exc)
+            return
+        out = res.get("out") if res.get("code", 0) == 0 else None
+        if not out:
+            return
+        try:
+            raw = json.loads(out[0]) if isinstance(out[0], str) and out[0] else []
+        except ValueError:
+            raw = []
+        self._room_prefs_raw = [str(x) for x in raw]
+        self._room_prefs_on = bool(out[1]) if len(out) > 1 else None
+        prefs: dict[int, dict[str, Any]] = {}
+        for item in self._room_prefs_raw:
+            f = item.split("_")
+            if len(f) < 7 or f[0] != "1":
+                continue
+            try:
+                rid, mode, wind, water, twice, carpet = (int(x) for x in f[1:7])
+            except ValueError:
+                continue
+            prefs[rid] = {"mode": spec.MODE_NAMES.get(mode), "suction": spec.SUCTION_NAMES.get(wind),
+                          "water": spec.WATER_NAMES.get(water), "repeat": bool(twice), "carpet": carpet}
+        self._room_prefs = prefs
+
+    async def set_room_settings(self, room_id: int, map_id: int | None, mode: str, suction: str, water: str,
+                                repeat: bool) -> None:
+        if map_id is None:
+            raise CommandError("current map id is unknown")
+        try:
+            entry = (f"1_{int(room_id)}_{_MODE_VALUES[mode]}_{_SUCTION_VALUES[suction]}_"
+                     f"{_WATER_VALUES[water]}_{1 if repeat else 0}_"
+                     f"{self._room_prefs.get(int(room_id), {}).get('carpet', 0)}")
+        except KeyError as exc:
+            raise CommandError(f"invalid value: {exc}") from exc
+        items = [x for x in self._room_prefs_raw if not x.startswith(f"1_{int(room_id)}_")] + [entry]
+        await self._cloud_action(spec.A_SET_PREFERENCE_CLEAN, [json.dumps(items, separators=(",", ":")), map_id])
+        await self._cloud_action(spec.A_SET_PREFERENCE_TYPE, [1])
+        await self._read_room_prefs(map_id)
+
+    async def set_room_settings_enabled(self, on: bool) -> None:
+        """Room settings on: each room uses its own settings; off: the global ones."""
+        await self._cloud_action(spec.A_SET_PREFERENCE_TYPE, [1 if on else 0])
+        self._room_prefs_on = on
+
+    async def clear_room_settings(self, map_id: int | None) -> None:
+        if map_id is None:
+            raise CommandError("current map id is unknown")
+        await self._cloud_action(spec.A_ERASE_PREFERENCE, ["", map_id, 1])
+        await self._read_room_prefs(map_id)
